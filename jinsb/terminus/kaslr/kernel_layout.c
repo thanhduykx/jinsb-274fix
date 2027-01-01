@@ -648,7 +648,7 @@ static int KRWFindANEReadFlow(const uint8_t *code, size_t length,
         if (!haveContextLoad) continue;
         bool envelope = false;
         for (size_t next = offset + 4;
-             next < offset + 25 * 4 && next + 4 <= length; next += 4) {
+             next < offset + 40 * 4 && next + 4 <= length; next += 4) {
             uint32_t value = 0;
             uint32_t base = 0;
             uint32_t field = 0;
@@ -660,7 +660,7 @@ static int KRWFindANEReadFlow(const uint8_t *code, size_t length,
             for (size_t store = next; store + 4 <= storeEnd; store += 4) {
                 if (KRWDecodeSTRW(KRWCodeWord(code, store),
                                   &value, &base, &field) &&
-                    base == result && field == 0x90) {
+                    field == 0x90 && base != context) {
                     envelope = true;
                     break;
                 }
@@ -722,7 +722,7 @@ static bool KRWValidANEGeometry(const KRWKernelLayout *layout)
         layout->readSinkHighPlane == 236 &&
         layout->writeLowPlane == 91 && layout->writeHighPlane == 92;
     const uint32_t link = layout->readPostObjectLinkOffset;
-    const bool redirect = link >= 0x2600 && link <= 0x2738 &&
+    const bool redirect = link >= 0x2600 && link <= 0x2780 &&
         (link & 7u) == 0 && layout->readSinkLowPlane == 237 &&
         layout->readSinkHighPlane == 238 &&
         layout->writeLowPlane == 93 && layout->writeHighPlane == 94;
@@ -827,11 +827,47 @@ static int KRWFindANEGeometry(const KRWReader *reader,
     uint32_t resultRegister = 0;
     uint32_t linkOffset = 0;
     uint32_t writeRegister = 0;
-    if (helperCall == 0 || outputOffset == UINT32_MAX ||
-        KRWFindANEReadFlow(code, length, &resultRegister, &linkOffset) != 0 ||
-        KRWFindANEWriteFlow(code, length, &writeRegister) != 0 ||
-        resultRegister >= 31 || writeRegister >= 31 ||
-        !consumerPrologue.saved[resultRegister] ||
+    int readFlowOK = helperCall != 0 && outputOffset != UINT32_MAX &&
+        KRWFindANEReadFlow(code, length, &resultRegister, &linkOffset) == 0 &&
+        KRWFindANEWriteFlow(code, length, &writeRegister) == 0 &&
+        resultRegister < 31 && writeRegister < 31;
+    if (readFlowOK && !consumerPrologue.saved[resultRegister]) {
+        // 27.4 beta: the compiler reallocated registers, so the flow's result
+        // register is no longer one the consumer saves. The driver protocol
+        // planes are fixed, so recover the plane's saved register from the
+        // consumer's slot table: find the unique saved register whose slot
+        // yields a valid carrier geometry together with the write flow's.
+        const uint64_t assignmentStart = (uint64_t)outputOffset + 0x2c;
+        uint32_t writePlane = UINT32_MAX;
+        if (immediatePrologue.slots[writeRegister] >= assignmentStart) {
+            uint64_t writeBytes =
+                immediatePrologue.slots[writeRegister] - assignmentStart;
+            if ((writeBytes & 3u) == 0 && writeBytes / 4 <= 255)
+                writePlane = (uint32_t)(writeBytes / 4);
+        }
+        uint32_t found = UINT32_MAX;
+        for (uint32_t r = 0; r < 31; ++r) {
+            if (!consumerPrologue.saved[r]) continue;
+            uint64_t readStart =
+                (uint64_t)consumerPrologue.slots[r] +
+                immediatePrologue.frameSize;
+            if (readStart < assignmentStart) continue;
+            uint64_t readBytes = readStart - assignmentStart;
+            if (readBytes & 3u) continue;
+            uint32_t readPlane = (uint32_t)(readBytes / 4);
+            const bool legacy = readPlane == 235 && writePlane == 91;
+            const bool redirect = readPlane == 237 && writePlane == 93;
+            if (legacy || redirect) {
+                if (found != UINT32_MAX) { found = UINT32_MAX; break; }
+                found = r;
+            }
+        }
+        if (found == UINT32_MAX)
+            return KRWFail(reason, reasonSize,
+                           "ANE carrier saved-register plane not found");
+        resultRegister = found;
+    }
+    if (!readFlowOK || writeRegister >= 31 ||
         !immediatePrologue.saved[writeRegister]) {
         return KRWFail(reason, reasonSize,
                        "ANE carrier data flow changed");
