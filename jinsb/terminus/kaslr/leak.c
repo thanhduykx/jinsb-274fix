@@ -151,9 +151,11 @@ int leak_setup(int argc, char **argv)
 		memset(probe, 0, sizeof probe);
 		msync(map, SIZE, MS_INVALIDATE);
 		ssize_t got = pread(fd, probe, SIZE, 0);
-		snprintf(summary + strlen(summary), sizeof summary - strlen(summary),
-		    " t%u.%d:%zd", ptype, palg, got);
-		if (got == (ssize_t)PLAIN)
+		if (got != (ssize_t)PLAIN)
+			snprintf(summary + strlen(summary),
+			         sizeof summary - strlen(summary),
+			         " t%u.%d:%zd", ptype, palg, got);
+		else
 			alive[ptype] = 1;
 		leak_teardown();
 	}
