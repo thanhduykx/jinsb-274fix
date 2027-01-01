@@ -94,34 +94,61 @@ int leak_setup(int argc, char **argv)
 	memcpy(x + 4, &type, 4);
 	memcpy(x + 8, &usize, 8);
 	memcpy(x + 16, stream, slen);
-	snprintf(path, sizeof path, "%s/lzfse_short_block.%d", argv[0], getpid());
-	fd = open(path, O_CREAT | O_TRUNC | O_RDWR, 0600);
-	if (fd < 0) {
-		perror(path);
-		return 2;
-	}
-	close(fd);
-	fd = -1;
-	if (setxattr(path, "com.apple.decmpfs", x, 16 + slen, 0, XATTR_NOFOLLOW) ||
-	    chflags(path, UF_COMPRESSED)) {
-		perror("setxattr/chflags");
+
+	/* 27.4 beta: the kernel may no longer honour the xattr's
+	 * uncompressed_size for an empty file, or may decode the truncated
+	 * stream differently. Probe several cut lengths and keep the first one
+	 * whose read spans the whole uncompressed buffer; every result is kept
+	 * so a total failure still says what each cut did. */
+	static const unsigned cuts[] = { 22, 26, 24, 20, 18, 16, 14, 12, 28, 10 };
+	char summary[256] = "probes:";
+	for (unsigned ci = 0; ci < sizeof cuts / sizeof cuts[0]; ci++) {
+		unsigned cut = cuts[ci];
+		if (cut + 12 > slen)
+			continue;
+		size_t probeLen = slen - cut;
+		memcpy(x + 16, stream, probeLen);
+		snprintf(path, sizeof path, "%s/lzfse_short_block.%d.%u",
+		         argv[0], getpid(), cut);
+		fd = open(path, O_CREAT | O_TRUNC | O_RDWR, 0600);
+		if (fd < 0) {
+			perror(path);
+			return 2;
+		}
+		close(fd);
+		fd = -1;
+		if (setxattr(path, "com.apple.decmpfs", x, 16 + probeLen, 0,
+		             XATTR_NOFOLLOW) || chflags(path, UF_COMPRESSED)) {
+			perror("setxattr/chflags");
+			leak_teardown();
+			return 2;
+		}
+		fd = open(path, O_RDONLY);
+		if (fd >= 0)
+			map = mmap(NULL, SIZE, PROT_READ, MAP_SHARED, fd, 0);
+		if (map == MAP_FAILED) {
+			perror("open/mmap");
+			leak_teardown();
+			return 2;
+		}
+		unsigned char probe[SIZE];
+		memset(probe, 0, sizeof probe);
+		msync(map, SIZE, MS_INVALIDATE);
+		ssize_t got = pread(fd, probe, SIZE, 0);
+		snprintf(summary + strlen(summary), sizeof summary - strlen(summary),
+		         " cut%u:%zd", cut, got);
+		if (got == (ssize_t)SIZE) {
+			printf("[2] %s: uncompressed_size=%u, cut %u, read spans "
+			       "the buffer\n", path, SIZE, cut);
+			miss = 0;
+			return 0;
+		}
 		leak_teardown();
-		return 2;
 	}
-	/* The mapping exists only so msync can drop the file's cached pages, so
-	 * that each read decompresses into fresh ones. */
-	fd = open(path, O_RDONLY);
-	if (fd >= 0)
-		map = mmap(NULL, SIZE, PROT_READ, MAP_SHARED, fd, 0);
-	if (map == MAP_FAILED) {
-		perror("open/mmap");
-		leak_teardown();
-		return 2;
-	}
-	printf("[2] %s: uncompressed_size=%u, type 11, UF_COMPRESSED, mapped shared\n",
-	       path, SIZE);
-	miss = 0;
-	return 0;
+	snprintf(lastErr, sizeof lastErr, "no cut spans the buffer:%s",
+	         summary);
+	fprintf(stderr, "%s\n", lastErr);
+	return 2;
 }
 
 /* [3] */
