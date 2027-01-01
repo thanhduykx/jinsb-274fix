@@ -207,6 +207,54 @@ static void appendIPSWMeCandidate(NSMutableArray<NSDictionary *> *out, NSString 
     }
 }
 
+// A beta OTA can report a build number that AppleDB indexes under a
+// different, letter-suffixed seed build (the device said 24D50361 while
+// AppleDB only knows 24D5036h and 24D5036l). The kernelcache is still
+// validated against the running kernel before use, so offering the
+// neighbouring seed builds of the same train as candidates is safe: a
+// wrong one is refused, the right one is accepted.
+static void appendSeedCandidates(NSMutableArray<NSDictionary *> *out,
+                                 NSString *osStr, NSString *build,
+                                 NSString *modelIdentifier) {
+    if (build.length < 6) return;
+    NSString *prefix = [build substringToIndex:build.length - 2];
+
+    NSError *error = nil;
+    NSData *compressed = makeSynchronousRequest(ALL_VERSIONS, &error);
+    if (error) {
+        ERRLOG("Failed to fetch API data for the seed-build fallback: %s\n",
+               error.localizedDescription.UTF8String);
+        return;
+    }
+    NSData *decompressed =
+        [compressed decompressedDataUsingAlgorithm:NSDataCompressionAlgorithmLZMA
+                                             error:&error];
+    if (error) {
+        ERRLOG("Failed to decompress API data for the seed-build fallback: %s\n",
+               error.localizedDescription.UTF8String);
+        return;
+    }
+    NSArray *json = [NSJSONSerialization JSONObjectWithData:decompressed
+                                                    options:0
+                                                      error:&error];
+    if (error || ![json isKindOfClass:NSArray.class]) {
+        ERRLOG("Failed to parse API data for the seed-build fallback\n");
+        return;
+    }
+
+    for (NSDictionary<NSString *, id> *firmware in json) {
+        if (![firmware isKindOfClass:NSDictionary.class]) continue;
+        if (![firmware[@"osStr"] isEqualToString:osStr]) continue;
+        NSString *candidate = firmware[@"build"];
+        if (![candidate isKindOfClass:NSString.class]) continue;
+        if ([candidate isEqualToString:build]) continue;
+        if (![candidate hasPrefix:prefix]) continue;
+        DBGLOG("Seed-build fallback: offering %s for the reported build %s\n",
+               candidate.UTF8String, build.UTF8String);
+        appendCandidates(out, firmware[@"sources"], modelIdentifier);
+    }
+}
+
 NSArray<NSDictionary *> *getFirmwareCandidatesFor(NSString *osStr, NSString *build, NSString *modelIdentifier) {
     NSMutableArray<NSDictionary *> *candidates = [NSMutableArray array];
     NSError *error = nil;
@@ -222,6 +270,7 @@ NSArray<NSDictionary *> *getFirmwareCandidatesFor(NSString *osStr, NSString *bui
             ERRLOG("AppleDB lists no firmware for %s %s\n", modelIdentifier.UTF8String, build.UTF8String);
         }
     }
+    if (!candidates.count) appendSeedCandidates(candidates, osStr, build, modelIdentifier);
     if (!candidates.count) appendIPSWMeCandidate(candidates, build, modelIdentifier);
     return candidates;
 }

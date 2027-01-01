@@ -1,0 +1,28 @@
+workflows:
+  unsigned-ipa:
+    name: jinsb unsigned ipa (27.4 fix)
+    max_build_duration: 30
+    instance_type: mac_mini_m2
+    environment:
+      xcode: latest
+      groups:
+        - none
+    scripts:
+      - name: Prepare sources
+        script: |
+          python3 tools/make_source.py source --inline jinsb/default_source.json
+          python3 tools/make_stay.py
+      - name: Build (unsigned, arm64e)
+        script: |
+          xcodebuild -project jinsb.xcodeproj -scheme jinsb -configuration Release -sdk iphoneos \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            ARCHS=arm64e ONLY_ACTIVE_ARCH=NO build 2>&1 | grep -E " error:|BUILD (SUCCEEDED|FAILED)" || true
+          test -d build/Build/Products/Release-iphoneos/jinsb.app
+      - name: Package ipa
+        script: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/jinsb.app Payload/
+          zip -qry jinsb-274fix-unsigned.ipa Payload
+    publishing:
+      artifacts:
+        - jinsb-274fix-unsigned.ipa
