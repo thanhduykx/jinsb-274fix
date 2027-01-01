@@ -135,15 +135,29 @@ int leak_setup(int argc, char **argv)
 		}
 		close(fd);
 		fd = -1;
-		if (setxattr(path, "com.apple.decmpfs", x, 16 + probeLen, 0,
-		             XATTR_NOFOLLOW) || chflags(path, UF_COMPRESSED)) {
-			perror("setxattr/chflags");
+		int sx = setxattr(path, "com.apple.decmpfs", x, 16 + probeLen, 0,
+		                  XATTR_NOFOLLOW);
+		int cf = sx ? -1 : chflags(path, UF_COMPRESSED);
+		if (cf) {
+			snprintf(summary + strlen(summary),
+			         sizeof summary - strlen(summary),
+			         " u%u:SETX%d/CH%d", (unsigned)vusize, sx, errno);
 			leak_teardown();
-			return 2;
+			continue;
 		}
 		fd = open(path, O_RDONLY);
-		if (fd >= 0)
-			map = mmap(NULL, SIZE, PROT_READ, MAP_SHARED, fd, 0);
+		if (fd < 0) {
+			snprintf(summary + strlen(summary),
+			         sizeof summary - strlen(summary),
+			         " u%u:OPEN%d", (unsigned)vusize, errno);
+			leak_teardown();
+			continue;
+		}
+		ssize_t xs = getxattr(path, "com.apple.decmpfs", NULL, 0, 0,
+		                      XATTR_NOFOLLOW);
+		struct stat st = {0};
+		(void)!fstat(fd, &st);
+		map = mmap(NULL, SIZE, PROT_READ, MAP_SHARED, fd, 0);
 		if (map == MAP_FAILED) {
 			perror("open/mmap");
 			leak_teardown();
@@ -154,7 +168,8 @@ int leak_setup(int argc, char **argv)
 		msync(map, SIZE, MS_INVALIDATE);
 		ssize_t got = pread(fd, probe, SIZE, 0);
 		snprintf(summary + strlen(summary), sizeof summary - strlen(summary),
-		         " u%u:%zd", (unsigned)vusize, got);
+		         " u%u:%zd(x%zd,s%lld)", (unsigned)vusize, got, xs,
+		         (long long)st.st_size);
 		if (got == (ssize_t)vusize && (size_t)got > PLAIN) {
 			printf("[2] %s: uncompressed_size=%llu, cut %u, "
 			       "read spans the buffer\n", path,
