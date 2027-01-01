@@ -101,17 +101,23 @@ int leak_setup(int argc, char **argv)
 	 * uncut stream. Keep the first whose read spans the whole uncompressed
 	 * buffer; every result is recorded so a total failure still says what
 	 * each variant did. */
-	struct { unsigned cut; unsigned writePlain; uint64_t usize; } variants[] = {
-		{ 0, 1, 698 },    /* calibration: uncut stream, size matches decoded */
-		{ 0, 0, 698 },
-		{ 22, 1, 65536 },
-		{ 0, 1, 65536 },
-		{ 22, 0, 65536 },
-		{ 0, 0, 65536 },
+	struct { unsigned type; unsigned cut; unsigned writePlain;
+	         uint64_t usize; } variants[] = {
+		/* calibration per decmpfs type: valid stream, matching size */
+		{ 11, 0, 1, 698 }, { 3, 0, 1, 698 }, { 4, 0, 1, 698 },
+		{ 5, 0, 1, 698 }, { 6, 0, 1, 698 }, { 7, 0, 1, 698 },
+		{ 8, 0, 1, 698 }, { 9, 0, 1, 698 }, { 10, 0, 1, 698 },
+		{ 12, 0, 1, 698 }, { 1, 0, 1, 698 }, { 2, 0, 1, 698 },
+		/* over-report per type: the original trick's shape */
+		{ 3, 22, 0, 65536 }, { 4, 22, 0, 65536 }, { 5, 22, 0, 65536 },
+		{ 6, 22, 0, 65536 }, { 7, 22, 0, 65536 }, { 8, 22, 0, 65536 },
+		{ 9, 22, 0, 65536 }, { 10, 22, 0, 65536 }, { 12, 22, 0, 65536 },
+		{ 11, 22, 0, 65536 },
 	};
-	char summary[320] = "probes:";
+	char summary[400] = "probes:";
 	for (unsigned vi = 0;
 	     vi < sizeof variants / sizeof variants[0]; vi++) {
+		unsigned type = variants[vi].type;
 		unsigned cut = variants[vi].cut;
 		unsigned writePlain = variants[vi].writePlain;
 		uint64_t vusize = variants[vi].usize;
@@ -119,9 +125,10 @@ int leak_setup(int argc, char **argv)
 			continue;
 		size_t probeLen = slen - cut;
 		memcpy(x + 16, stream, probeLen);
+		memcpy(x + 4, &type, 4);
 		memcpy(x + 8, &vusize, 8);
 		snprintf(path, sizeof path, "%s/lzfse_short_block.%d.%u.%u",
-		         argv[0], getpid(), cut, (unsigned)vusize);
+		         argv[0], getpid(), type, (unsigned)vusize);
 		fd = open(path, O_CREAT | O_TRUNC | O_RDWR, 0600);
 		if (fd < 0) {
 			perror(path);
@@ -141,7 +148,7 @@ int leak_setup(int argc, char **argv)
 		if (cf) {
 			snprintf(summary + strlen(summary),
 			         sizeof summary - strlen(summary),
-			         " u%u:SETX%d/CH%d", (unsigned)vusize, sx, errno);
+			         " t%u:SETX%d/CH%d", type, sx, errno);
 			leak_teardown();
 			continue;
 		}
@@ -149,12 +156,13 @@ int leak_setup(int argc, char **argv)
 		if (fd < 0) {
 			snprintf(summary + strlen(summary),
 			         sizeof summary - strlen(summary),
-			         " u%u:OPEN%d", (unsigned)vusize, errno);
+			         " t%u:OPEN%d", type, errno);
 			leak_teardown();
 			continue;
 		}
 		ssize_t xs = getxattr(path, "com.apple.decmpfs", NULL, 0, 0,
 		                      XATTR_NOFOLLOW);
+		int xe = xs < 0 ? errno : 0;
 		struct stat st = {0};
 		(void)!fstat(fd, &st);
 		map = mmap(NULL, SIZE, PROT_READ, MAP_SHARED, fd, 0);
@@ -168,11 +176,11 @@ int leak_setup(int argc, char **argv)
 		msync(map, SIZE, MS_INVALIDATE);
 		ssize_t got = pread(fd, probe, SIZE, 0);
 		snprintf(summary + strlen(summary), sizeof summary - strlen(summary),
-		         " u%u:%zd(x%zd,s%lld)", (unsigned)vusize, got, xs,
+		         " t%u:%zd(x%zd e%d,s%lld)", type, got, xs, xe,
 		         (long long)st.st_size);
 		if (got == (ssize_t)vusize && (size_t)got > PLAIN) {
-			printf("[2] %s: uncompressed_size=%llu, cut %u, "
-			       "read spans the buffer\n", path,
+			printf("[2] %s: type %u, uncompressed_size=%llu, cut %u, "
+			       "read spans the buffer\n", path, type,
 			       (unsigned long long)vusize, cut);
 			miss = 0;
 			return 0;
