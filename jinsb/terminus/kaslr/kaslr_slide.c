@@ -41,6 +41,7 @@
 #include "kaslr_log.h"
 #include "kaslr_slide.h"
 #include "leak.h"
+#include "kaslr_log.h"
 
 static KSLideLogCallback g_log_callback;
 static void *g_log_context;
@@ -1071,8 +1072,9 @@ KSLideStatus kslide_resolve(const char *kernelcachePath,
 		}
 		status = KSLideStatusKernelcacheUnavailable;
 	} else if (g_trigger_unavailable) {
-		snprintf(g_reason, sizeof g_reason, "%s",
-		         "freed-page disclosure stopped returning pages");
+		snprintf(g_reason, sizeof g_reason, "%s: %s",
+		         "freed-page disclosure stopped returning pages",
+		         leak_last_error());
 		status = KSLideStatusTriggerUnavailable;
 	} else if (rc == 1) {
 		snprintf(g_reason, sizeof g_reason, "%s",

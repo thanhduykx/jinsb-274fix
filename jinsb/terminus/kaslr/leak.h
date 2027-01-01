@@ -44,5 +44,8 @@ int leak_expected(const unsigned char *buf, size_t off);
  * same process. */
 void leak_teardown(void);
 
+/* The last read error, for the resolver's failure reason. */
+const char *leak_last_error(void);
+
 #endif
 

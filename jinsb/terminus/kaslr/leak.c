@@ -55,6 +55,12 @@ static char path[1024];
 static int fd = -1;
 static void *map = MAP_FAILED;
 static int miss;
+static char lastErr[128] = "no read attempted";
+
+const char *leak_last_error(void)
+{
+	return lastErr;
+}
 
 int leak_setup(int argc, char **argv)
 {
@@ -127,8 +133,17 @@ ssize_t leak_once(unsigned char *buf)
 		return -2;
 	msync(map, SIZE, MS_INVALIDATE);
 	got = pread(fd, buf, SIZE, 0);
-	if (got <= 0)
+	if (got <= 0) {
+		snprintf(lastErr, sizeof lastErr, "pread %zd: %s (miss %d)",
+		         got, strerror(errno), miss + 1);
+		if (miss < 3 || miss == MAXMISS)
+			fprintf(stderr, "pread %zd: %s (miss %d)\n",
+			        got, strerror(errno), miss + 1);
 		return ++miss > MAXMISS ? -2 : -1;  /* every read failing: fixed */
+	}
+	if (miss && miss < 3)
+		fprintf(stderr, "pread recovered after %d misses: %zd bytes\n",
+		        miss, got);
 	miss = 0;
 	return got;
 }
