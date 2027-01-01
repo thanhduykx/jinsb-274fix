@@ -290,10 +290,16 @@ static int kc_load(void)
 		return -1;
 	}
 	if (kc_try(named)) {
+		snprintf(g_reason, sizeof g_reason,
+		         "cannot parse the kernelcache at %s", named);
 		fprintf(stderr, "cannot parse the kernelcache at %s\n", named);
 		return -1;
 	}
 	if (!kc_is_running(want)) {
+		snprintf(g_reason, sizeof g_reason,
+		         "the kernelcache carries com.apple.kernel %s, which is not "
+		         "the running kernel (kern.uuid %s)", kc_uuid,
+		         want[0] ? want : "unreadable and kern.version not found in it");
 		fprintf(stderr, "%s carries com.apple.kernel %s, which is not the "
 			"running kernel (kern.uuid %s): wrong build\n", named, kc_uuid,
 			want[0] ? want : "unreadable, kern.version not found in it");
