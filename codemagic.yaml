@@ -23,6 +23,5 @@ workflows:
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/jinsb.app Payload/
           zip -qry jinsb-274fix-unsigned.ipa Payload
-    publishing:
-      artifacts:
-        - jinsb-274fix-unsigned.ipa
+    artifacts:
+      - jinsb-274fix-unsigned.ipa
