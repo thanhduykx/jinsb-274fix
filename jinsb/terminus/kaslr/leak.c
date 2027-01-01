@@ -101,21 +101,27 @@ int leak_setup(int argc, char **argv)
 	 * uncut stream. Keep the first whose read spans the whole uncompressed
 	 * buffer; every result is recorded so a total failure still says what
 	 * each variant did. */
-	struct { unsigned cut; unsigned writePlain; } variants[] = {
-		{ 22, 0 }, { 22, 1 }, { 26, 1 }, { 24, 1 }, { 20, 1 },
-		{ 18, 1 }, { 16, 1 }, { 14, 1 }, { 12, 1 }, { 28, 1 }, { 0, 1 },
+	struct { unsigned cut; unsigned writePlain; uint64_t usize; } variants[] = {
+		{ 0, 1, 698 },    /* calibration: uncut stream, size matches decoded */
+		{ 0, 0, 698 },
+		{ 22, 1, 65536 },
+		{ 0, 1, 65536 },
+		{ 22, 0, 65536 },
+		{ 0, 0, 65536 },
 	};
 	char summary[320] = "probes:";
 	for (unsigned vi = 0;
 	     vi < sizeof variants / sizeof variants[0]; vi++) {
 		unsigned cut = variants[vi].cut;
 		unsigned writePlain = variants[vi].writePlain;
+		uint64_t vusize = variants[vi].usize;
 		if (cut + 12 > slen)
 			continue;
 		size_t probeLen = slen - cut;
 		memcpy(x + 16, stream, probeLen);
+		memcpy(x + 8, &vusize, 8);
 		snprintf(path, sizeof path, "%s/lzfse_short_block.%d.%u.%u",
-		         argv[0], getpid(), cut, writePlain);
+		         argv[0], getpid(), cut, (unsigned)vusize);
 		fd = open(path, O_CREAT | O_TRUNC | O_RDWR, 0600);
 		if (fd < 0) {
 			perror(path);
@@ -148,11 +154,11 @@ int leak_setup(int argc, char **argv)
 		msync(map, SIZE, MS_INVALIDATE);
 		ssize_t got = pread(fd, probe, SIZE, 0);
 		snprintf(summary + strlen(summary), sizeof summary - strlen(summary),
-		         " %s%u:%zd", writePlain ? "p" : "e", cut, got);
-		if (got == (ssize_t)SIZE) {
-			printf("[2] %s: uncompressed_size=%u, %s, cut %u, "
-			       "read spans the buffer\n", path, SIZE,
-			       writePlain ? "with plaintext" : "empty", cut);
+		         " u%u:%zd", (unsigned)vusize, got);
+		if (got == (ssize_t)vusize && (size_t)got > PLAIN) {
+			printf("[2] %s: uncompressed_size=%llu, cut %u, "
+			       "read spans the buffer\n", path,
+			       (unsigned long long)vusize, cut);
 			miss = 0;
 			return 0;
 		}
