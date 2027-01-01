@@ -855,12 +855,17 @@ static int kslide_main(int argc, char **argv)
 	if (krw_kernel_layout_resolve(kc, kc_len, &g_result.kernelLayout,
 	                              layout_reason, sizeof layout_reason) != 0 ||
 	    g_result.kernelLayout.staticKernelBase != kern_base) {
+		snprintf(g_reason, sizeof g_reason,
+		         "cannot derive the kernel layout: %s",
+		         layout_reason[0] ? layout_reason : "kernel base mismatch");
 		fprintf(stderr, "cannot derive the kernel layout: %s\n",
 		        layout_reason[0] ? layout_reason : "kernel base mismatch");
 		kslide_kc_unusable = 1;
 		return 2;
 	}
 	if (ra_build()) {
+		snprintf(g_reason, sizeof g_reason, "%s",
+		         "cannot build the return-address candidate set");
 		kslide_kc_unusable = 1;
 		return 2;
 	}
