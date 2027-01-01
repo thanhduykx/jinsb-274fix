@@ -95,24 +95,36 @@ int leak_setup(int argc, char **argv)
 	memcpy(x + 8, &usize, 8);
 	memcpy(x + 16, stream, slen);
 
-	/* 27.4 beta: the kernel may no longer honour the xattr's
-	 * uncompressed_size for an empty file, or may decode the truncated
-	 * stream differently. Probe several cut lengths and keep the first one
-	 * whose read spans the whole uncompressed buffer; every result is kept
-	 * so a total failure still says what each cut did. */
-	static const unsigned cuts[] = { 22, 26, 24, 20, 18, 16, 14, 12, 28, 10 };
-	char summary[256] = "probes:";
-	for (unsigned ci = 0; ci < sizeof cuts / sizeof cuts[0]; ci++) {
-		unsigned cut = cuts[ci];
+	/* 27.4 beta: the kernel reports an empty compressed file as 0 bytes,
+	 * so the read never reaches the decompressed pages. Probe variants:
+	 * empty vs. the plaintext written in, several cut lengths, and the
+	 * uncut stream. Keep the first whose read spans the whole uncompressed
+	 * buffer; every result is recorded so a total failure still says what
+	 * each variant did. */
+	struct { unsigned cut; unsigned writePlain; } variants[] = {
+		{ 22, 0 }, { 22, 1 }, { 26, 1 }, { 24, 1 }, { 20, 1 },
+		{ 18, 1 }, { 16, 1 }, { 14, 1 }, { 12, 1 }, { 28, 1 }, { 0, 1 },
+	};
+	char summary[320] = "probes:";
+	for (unsigned vi = 0;
+	     vi < sizeof variants / sizeof variants[0]; vi++) {
+		unsigned cut = variants[vi].cut;
+		unsigned writePlain = variants[vi].writePlain;
 		if (cut + 12 > slen)
 			continue;
 		size_t probeLen = slen - cut;
 		memcpy(x + 16, stream, probeLen);
-		snprintf(path, sizeof path, "%s/lzfse_short_block.%d.%u",
-		         argv[0], getpid(), cut);
+		snprintf(path, sizeof path, "%s/lzfse_short_block.%d.%u.%u",
+		         argv[0], getpid(), cut, writePlain);
 		fd = open(path, O_CREAT | O_TRUNC | O_RDWR, 0600);
 		if (fd < 0) {
 			perror(path);
+			return 2;
+		}
+		if (writePlain && write(fd, plain, PLAIN) != PLAIN) {
+			perror("write");
+			close(fd);
+			leak_teardown();
 			return 2;
 		}
 		close(fd);
@@ -136,16 +148,17 @@ int leak_setup(int argc, char **argv)
 		msync(map, SIZE, MS_INVALIDATE);
 		ssize_t got = pread(fd, probe, SIZE, 0);
 		snprintf(summary + strlen(summary), sizeof summary - strlen(summary),
-		         " cut%u:%zd", cut, got);
+		         " %s%u:%zd", writePlain ? "p" : "e", cut, got);
 		if (got == (ssize_t)SIZE) {
-			printf("[2] %s: uncompressed_size=%u, cut %u, read spans "
-			       "the buffer\n", path, SIZE, cut);
+			printf("[2] %s: uncompressed_size=%u, %s, cut %u, "
+			       "read spans the buffer\n", path, SIZE,
+			       writePlain ? "with plaintext" : "empty", cut);
 			miss = 0;
 			return 0;
 		}
 		leak_teardown();
 	}
-	snprintf(lastErr, sizeof lastErr, "no cut spans the buffer:%s",
+	snprintf(lastErr, sizeof lastErr, "no variant spans the buffer:%s",
 	         summary);
 	fprintf(stderr, "%s\n", lastErr);
 	return 2;
