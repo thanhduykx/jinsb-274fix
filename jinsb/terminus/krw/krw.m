@@ -447,6 +447,11 @@ static void KSLideLogToContext(void *opaque, const char *message) {
     [self emit:[NSString stringWithFormat:
         @"KASLR kernelcache downloaded (%llu bytes)",
         size.unsignedLongLongValue]];
+    NSString *source = grabkernel_last_url();
+    if (source.length) {
+        [self emit:[NSString stringWithFormat:
+            @"KASLR kernelcache came from %@", source]];
+    }
     return YES;
 }
 

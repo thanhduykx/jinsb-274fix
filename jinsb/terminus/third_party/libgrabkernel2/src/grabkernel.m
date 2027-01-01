@@ -177,6 +177,12 @@ bool download_images(NSString *zipURL, bool isOTA, NSString *outDir) {
 }
 
 // TODO: Only require one of model identifier/boardconfig and use API to get the other?
+static NSString *g_lastURL = nil;
+
+NSString *grabkernel_last_url(void) {
+    return g_lastURL;
+}
+
 bool grab_kernelcache_for(NSString *osStr, NSString *build, NSString *modelIdentifier, NSString *boardconfig, NSString *outPath) {
     grabkernel_clear_error();
     NSArray<NSDictionary *> *candidates = getFirmwareCandidatesFor(osStr, build, modelIdentifier);
@@ -192,6 +198,7 @@ bool grab_kernelcache_for(NSString *osStr, NSString *build, NSString *modelIdent
         grabkernel_clear_error();
         if (download_kernelcache_for(boardconfig, candidate[@"url"], [candidate[@"ota"] boolValue], outPath)) {
             grabkernel_clear_error();
+            g_lastURL = candidate[@"url"];
             return true;
         }
         NSString *line = [NSString stringWithFormat:@"%@: %@", [NSURL URLWithString:candidate[@"url"]].host,
