@@ -46,7 +46,7 @@
 static KSLideLogCallback g_log_callback;
 static void *g_log_context;
 static KSLideResult g_result;
-static char g_reason[160] = "not run";
+static char g_reason[640] = "not run";
 static int g_trigger_unavailable;
 
 int kslide_logf(int isError, const char *format, ...)

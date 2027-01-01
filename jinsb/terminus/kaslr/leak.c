@@ -101,87 +101,84 @@ int leak_setup(int argc, char **argv)
 	 * uncut stream. Keep the first whose read spans the whole uncompressed
 	 * buffer; every result is recorded so a total failure still says what
 	 * each variant did. */
-	struct { unsigned type; unsigned cut; unsigned writePlain;
-	         uint64_t usize; } variants[] = {
-		/* calibration per decmpfs type: valid stream, matching size */
-		{ 11, 0, 1, 698 }, { 3, 0, 1, 698 }, { 4, 0, 1, 698 },
-		{ 5, 0, 1, 698 }, { 6, 0, 1, 698 }, { 7, 0, 1, 698 },
-		{ 8, 0, 1, 698 }, { 9, 0, 1, 698 }, { 10, 0, 1, 698 },
-		{ 12, 0, 1, 698 }, { 1, 0, 1, 698 }, { 2, 0, 1, 698 },
-		/* over-report per type: the original trick's shape */
-		{ 3, 22, 0, 65536 }, { 4, 22, 0, 65536 }, { 5, 22, 0, 65536 },
-		{ 6, 22, 0, 65536 }, { 7, 22, 0, 65536 }, { 8, 22, 0, 65536 },
-		{ 9, 22, 0, 65536 }, { 10, 22, 0, 65536 }, { 12, 22, 0, 65536 },
-		{ 11, 22, 0, 65536 },
-	};
-	char summary[400] = "probes:";
-	for (unsigned vi = 0;
-	     vi < sizeof variants / sizeof variants[0]; vi++) {
-		unsigned type = variants[vi].type;
-		unsigned cut = variants[vi].cut;
-		unsigned writePlain = variants[vi].writePlain;
-		uint64_t vusize = variants[vi].usize;
-		if (cut + 12 > slen)
+	/* Pair each decmpfs type with every libcompression algorithm, encode
+	 * a valid 698-byte stream, and check decode (usize = 698). Types that
+	 * decode are then probed with the original trick: an over-reported
+	 * uncompressed_size (65536) with the stream cut short. */
+	struct { unsigned type; int alg; } pairs[64];
+	unsigned npairs = 0;
+	const int algs[] = { COMPRESSION_LZFSE, COMPRESSION_ZLIB,
+	                     COMPRESSION_LZ4, COMPRESSION_LZMA,
+	                     COMPRESSION_LZ4_RAW };
+	for (unsigned t = 1; t <= 12 && npairs < 64; t++)
+		for (unsigned a = 0; a < sizeof algs / sizeof algs[0]; a++)
+			pairs[npairs++] = (struct { unsigned type; int alg; })
+			                   { t, algs[a] };
+	int alive[13] = {0};
+	char summary[560] = "cal:";
+	for (unsigned pi = 0; pi < npairs; pi++) {
+		unsigned type = pairs[pi].type;
+		int alg = pairs[pi].alg;
+		slen = compression_encode_buffer(stream, sizeof stream, plain,
+		                                 PLAIN, NULL, alg);
+		if (slen <= 12)
 			continue;
-		size_t probeLen = slen - cut;
-		memcpy(x + 16, stream, probeLen);
 		memcpy(x + 4, &type, 4);
-		memcpy(x + 8, &vusize, 8);
-		snprintf(path, sizeof path, "%s/lzfse_short_block.%d.%u.%u",
-		         argv[0], getpid(), type, (unsigned)vusize);
+		memcpy(x + 8, &usize, 8);
+		memcpy(x + 16, stream, slen);
+		snprintf(path, sizeof path, "%s/lzfse_short_block.%d.%u",
+		         argv[0], getpid(), type);
 		fd = open(path, O_CREAT | O_TRUNC | O_RDWR, 0600);
-		if (fd < 0) {
-			perror(path);
-			return 2;
-		}
-		if (writePlain && write(fd, plain, PLAIN) != PLAIN) {
-			perror("write");
-			close(fd);
-			leak_teardown();
-			return 2;
-		}
+		if (fd < 0) continue;
+		if (write(fd, plain, PLAIN) != PLAIN) { close(fd); continue; }
 		close(fd);
 		fd = -1;
-		int sx = setxattr(path, "com.apple.decmpfs", x, 16 + probeLen, 0,
-		                  XATTR_NOFOLLOW);
-		int cf = sx ? -1 : chflags(path, UF_COMPRESSED);
-		if (cf) {
-			snprintf(summary + strlen(summary),
-			         sizeof summary - strlen(summary),
-			         " t%u:SETX%d/CH%d", type, sx, errno);
-			leak_teardown();
+		if (setxattr(path, "com.apple.decmpfs", x, 16 + slen, 0,
+		             XATTR_NOFOLLOW) || chflags(path, UF_COMPRESSED))
 			continue;
-		}
 		fd = open(path, O_RDONLY);
-		if (fd < 0) {
-			snprintf(summary + strlen(summary),
-			         sizeof summary - strlen(summary),
-			         " t%u:OPEN%d", type, errno);
-			leak_teardown();
-			continue;
-		}
-		ssize_t xs = getxattr(path, "com.apple.decmpfs", NULL, 0, 0,
-		                      XATTR_NOFOLLOW);
-		int xe = xs < 0 ? errno : 0;
-		struct stat st = {0};
-		(void)!fstat(fd, &st);
+		if (fd < 0) continue;
 		map = mmap(NULL, SIZE, PROT_READ, MAP_SHARED, fd, 0);
-		if (map == MAP_FAILED) {
-			perror("open/mmap");
-			leak_teardown();
-			return 2;
-		}
+		if (map == MAP_FAILED) { leak_teardown(); continue; }
 		unsigned char probe[SIZE];
 		memset(probe, 0, sizeof probe);
 		msync(map, SIZE, MS_INVALIDATE);
 		ssize_t got = pread(fd, probe, SIZE, 0);
 		snprintf(summary + strlen(summary), sizeof summary - strlen(summary),
-		         " t%u:%zd(x%zd e%d,s%lld)", type, got, xs, xe,
-		         (long long)st.st_size);
-		if (got == (ssize_t)vusize && (size_t)got > PLAIN) {
-			printf("[2] %s: type %u, uncompressed_size=%llu, cut %u, "
-			       "read spans the buffer\n", path, type,
-			       (unsigned long long)vusize, cut);
+		         " t%u.%d:%zd", type, alg, got);
+		if (got == (ssize_t)PLAIN) alive[type] = 1;
+		leak_teardown();
+	}
+	for (unsigned pi = 0; pi < npairs; pi++) {
+		unsigned type = pairs[pi].type;
+		int alg = pairs[pi].alg;
+		if (!alive[type]) continue;
+		slen = compression_encode_buffer(stream, sizeof stream, plain,
+		                                 PLAIN, NULL, alg);
+		memcpy(x + 4, &type, 4);
+		memcpy(x + 16, stream, slen - CUT);
+		uint64_t big = SIZE;
+		memcpy(x + 8, &big, 8);
+		snprintf(path, sizeof path, "%s/lzfse_short_block.%d.big",
+		         argv[0], getpid(), type);
+		fd = open(path, O_CREAT | O_TRUNC | O_RDWR, 0600);
+		if (fd < 0) continue;
+		close(fd);
+		fd = -1;
+		if (setxattr(path, "com.apple.decmpfs", x, 16 + slen - CUT, 0,
+		             XATTR_NOFOLLOW) || chflags(path, UF_COMPRESSED))
+			continue;
+		fd = open(path, O_RDONLY);
+		if (fd < 0) continue;
+		map = mmap(NULL, SIZE, PROT_READ, MAP_SHARED, fd, 0);
+		if (map == MAP_FAILED) { leak_teardown(); continue; }
+		unsigned char probe[SIZE];
+		memset(probe, 0, sizeof probe);
+		msync(map, SIZE, MS_INVALIDATE);
+		ssize_t got = pread(fd, probe, SIZE, 0);
+		snprintf(summary + strlen(summary), sizeof summary - strlen(summary),
+		         " big%u.%d:%zd", type, alg, got);
+		if (got == (ssize_t)SIZE) {
 			miss = 0;
 			return 0;
 		}
