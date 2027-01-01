@@ -1058,8 +1058,12 @@ KSLideStatus kslide_resolve(const char *kernelcachePath,
 		snprintf(g_reason, sizeof g_reason, "%s", "slide recovered");
 		status = KSLideStatusPass;
 	} else if (kslide_kc_unusable) {
-		snprintf(g_reason, sizeof g_reason, "%s",
-		         "kernelcache is missing, malformed, or not the running build");
+		/* keep the specific reason kc_load set, if it did */
+		if (!strncmp(g_reason, "resolver did not complete",
+		             sizeof g_reason)) {
+			snprintf(g_reason, sizeof g_reason, "%s",
+			         "kernelcache is missing, malformed, or not the running build");
+		}
 		status = KSLideStatusKernelcacheUnavailable;
 	} else if (g_trigger_unavailable) {
 		snprintf(g_reason, sizeof g_reason, "%s",
