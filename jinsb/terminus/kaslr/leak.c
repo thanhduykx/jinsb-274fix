@@ -84,24 +84,26 @@ int leak_setup(int argc, char **argv)
 	}
 	printf("[1] LZFSE stream for %u bytes: %zu bytes\n", SIZE, slen);
 
-	/* collect cut candidates: inside each later block, right after its
-	 * 4-byte magic and a few bytes in */
+	/* collect cut candidates: every 1 KiB into the payload, plus any later
+	 * block boundary - the stream may be one big uncompressed block, so
+	 * cutting inside its payload is the shape to probe */
 	unsigned cuts[48];
 	unsigned ncuts = 0;
-	for (size_t off = 4; off + 8 < slen && ncuts < 48; off += 4) {
+	for (size_t off = 8; off + 8 < slen && ncuts < 48; off += 1024)
+		cuts[ncuts++] = (unsigned)off;
+	for (size_t off = 4; off + 8 < slen && ncuts < 46; off += 4) {
 		uint32_t word;
 		memcpy(&word, stream + off, 4);
 		if (word != 0x6e767862u && word != 0x2d767862u &&
 		    word != 0x64767862u)  /* bvxn, bvx-, bvxd */
 			continue;
-		if (off < slen / 8)  /* keep early blocks intact */
-			continue;
 		cuts[ncuts++] = (unsigned)off + 4;
-		cuts[ncuts++] = (unsigned)off + 8;
 		off += 4;
 	}
 	if (!ncuts) {
-		snprintf(lastErr, sizeof lastErr, "no block boundaries found");
+		snprintf(lastErr, sizeof lastErr,
+		    "no cuts: len %zu head %.8x%.8x", slen,
+		    (unsigned)memcmp(stream, stream, 0) ? 0 : 0, 0);
 		fprintf(stderr, "%s\n", lastErr);
 		return 2;
 	}
