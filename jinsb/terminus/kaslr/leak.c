@@ -76,9 +76,10 @@ int leak_setup(int argc, char **argv)
 	}
 	slen = compression_encode_buffer(stream, sizeof stream, plain, SIZE,
 	    NULL, COMPRESSION_LZFSE);
-	if (slen <= 16 || memcmp(stream, "bvxn", 4) != 0) {
-		fprintf(stderr, "encoder produced a short stream (len %zu)\n",
-		    slen);
+	if (slen <= 16 || memcmp(stream, "bvx", 3) != 0) {
+		snprintf(lastErr, sizeof lastErr,
+		    "encoder stream len %zu starts with %.4s", slen, stream);
+		fprintf(stderr, "%s\n", lastErr);
 		return 2;
 	}
 	printf("[1] LZFSE stream for %u bytes: %zu bytes\n", SIZE, slen);
